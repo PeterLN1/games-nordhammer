@@ -82,8 +82,8 @@ export function buildForest(scene, palette, { seed, exclusions }) {
     const tiltAxis = new THREE.Vector3(rng() - 0.5, 0, rng() - 0.5).normalize();
     const tiltAngle = rng() * 0.1;
     const entry = { ...it, tiltAxis, tiltAngle, colorT: rng() };
-    if (rng() < DECIDUOUS_RATIO) deciduous.push(entry);
-    else conifers.push(entry);
+    if (rng() < DECIDUOUS_RATIO) { it.species = "d"; it.instance = deciduous.length; deciduous.push(entry); }
+    else { it.species = "c"; it.instance = conifers.length; conifers.push(entry); }
   }
 
   // ---------- conifers ----------
@@ -159,9 +159,34 @@ export function buildForest(scene, palette, { seed, exclusions }) {
   scene.add(decidTrunks, ...decidBlobMeshes);
 
   const swayMaterials = [...conifTierMeshes, ...decidBlobMeshes].map((mesh) => mesh.material);
+  const obstacles = items.map((it) => ({ x: it.x, z: it.z, radius: TRUNK_COLLIDE_RADIUS * it.scale }));
+
+  // Felled trees: every instance of the tree is collapsed to zero scale
+  // (InstancedMesh has no per-instance visibility), its collision circle
+  // is switched off, and a low stump is left where it stood.
+  const stumpGeo = new THREE.CylinderGeometry(0.17, 0.2, 0.3, 7);
+  const stumpMat = new THREE.MeshStandardMaterial({ color: palette.trunk, flatShading: true, roughness: 1 });
+  const stumpTopMat = new THREE.MeshStandardMaterial({ color: 0xc9a777, flatShading: true, roughness: 1 });
+  const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  function fellTree(index) {
+    const it = items[index];
+    if (!it || obstacles[index].disabled) return false;
+    const meshes = it.species === "c" ? [conifTrunks, ...conifTierMeshes] : [decidTrunks, ...decidBlobMeshes];
+    for (const mesh of meshes) {
+      mesh.setMatrixAt(it.instance, zero);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+    obstacles[index].disabled = true;
+    const stump = new THREE.Mesh(stumpGeo, [stumpMat, stumpTopMat, stumpMat]);
+    stump.scale.setScalar(it.scale);
+    stump.position.set(it.x, terrainHeight(it.x, it.z) + 0.15 * it.scale, it.z);
+    scene.add(stump);
+    return true;
+  }
 
   return {
-    obstacles: items.map((it) => ({ x: it.x, z: it.z, radius: TRUNK_COLLIDE_RADIUS * it.scale })),
+    obstacles,
+    fellTree,
     updateWind(elapsed) {
       for (const mat of swayMaterials) {
         if (mat.userData.shader) mat.userData.shader.uniforms.uTime.value = elapsed;

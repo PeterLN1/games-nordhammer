@@ -35,4 +35,11 @@ import { resolveCollision } from "../src/world/collision.js";
   assert.ok(Math.hypot(result.x - 5, result.z) > 0.65, "far obstacle stays clear, unaffected");
 }
 
+// A disabled obstacle (a felled tree) no longer blocks
+{
+  const result = resolveCollision({ x: 0.2, z: 0 }, 0.35, [{ x: 0, z: 0, radius: 0.3, disabled: true }]);
+  assert.equal(result.x, 0.2);
+  assert.equal(result.z, 0);
+}
+
 console.log("movementCollision.test.mjs: OK");

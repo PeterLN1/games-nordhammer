@@ -5,6 +5,7 @@
 export function resolveCollision(pos, radius, obstacles) {
   let x = pos.x, z = pos.z;
   for (const ob of obstacles) {
+    if (ob.disabled) continue; // a felled tree
     const dx = x - ob.x, dz = z - ob.z;
     const minDist = radius + ob.radius;
     const dist = Math.hypot(dx, dz);

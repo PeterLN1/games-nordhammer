@@ -79,8 +79,59 @@ export function createAmbience() {
     src.start();
   }
 
+  // Short filtered-noise burst — the building block of every one-shot
+  // sound below (pick-ups, axe blows, striking the fire steel).
+  function burst({ type = "bandpass", freq, q = 1, gain, dur, delay = 0 }) {
+    if (!ctx) return;
+    const t = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = buildNoiseBuffer(dur + 0.05);
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = freq;
+    filter.Q.value = q;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(gain, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(filter).connect(g).connect(ctx.destination);
+    src.start(t);
+  }
+
+  // Campfire crackle: random tiny pops whose loudness follows how close
+  // the nearest burning fire is (set every frame via setFireCloseness).
+  let fireCloseness = 0;
+  function scheduleCrackle() {
+    setTimeout(() => {
+      if (fireCloseness > 0.02) {
+        burst({ freq: 1800 + Math.random() * 2500, q: 2, gain: 0.07 * fireCloseness * (0.4 + Math.random()), dur: 0.03 + Math.random() * 0.05 });
+      }
+      scheduleCrackle();
+    }, 40 + Math.random() * 220);
+  }
+
   return {
-    start,
+    start() {
+      const first = !started;
+      start();
+      if (first) scheduleCrackle();
+    },
+    playPickup() {
+      burst({ type: "lowpass", freq: 700, gain: 0.12, dur: 0.18 });
+      burst({ freq: 2400, q: 1.5, gain: 0.04, dur: 0.08, delay: 0.05 });
+    },
+    playChop() {
+      burst({ type: "lowpass", freq: 320, gain: 0.35, dur: 0.2 });
+      burst({ freq: 1300, q: 3, gain: 0.12, dur: 0.1 });
+    },
+    playTreeFall() {
+      burst({ freq: 900, q: 2, gain: 0.15, dur: 0.6 });
+      burst({ type: "lowpass", freq: 180, gain: 0.5, dur: 1.2, delay: 0.7 });
+    },
+    playStrike() {
+      for (let i = 0; i < 3; i++) burst({ type: "highpass", freq: 4500, gain: 0.08, dur: 0.06, delay: i * 0.14 });
+      burst({ type: "lowpass", freq: 500, gain: 0.25, dur: 0.9, delay: 0.45 });
+    },
+    setFireCloseness(v) { fireCloseness = v; },
     // Call every frame with the player's total distance walked — fires a
     // footstep each time another ~0.85m has passed, silent while standing
     // still since distance simply stops accumulating.

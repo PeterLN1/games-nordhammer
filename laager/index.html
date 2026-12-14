@@ -97,6 +97,71 @@
     font-size: 13px; font-weight: 700; padding: 10px 18px; border-radius: 999px; cursor: pointer;
     border: 1px solid rgba(255,255,255,.14);
   }
+  .arms-pill { pointer-events: none !important; }
+  .arms-pill.empty { opacity: .55; }
+
+  .actions {
+    position: fixed; left: 50%; bottom: max(22px, env(safe-area-inset-bottom));
+    transform: translateX(-50%); z-index: 6;
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; width: 94vw; max-width: 520px;
+  }
+  .actions button {
+    font-size: 14px; font-weight: 700; color: #f4ecd6; cursor: pointer;
+    background: rgba(20,24,16,.78); border: 1px solid rgba(216,176,106,.55);
+    padding: 11px 16px; border-radius: 999px; backdrop-filter: blur(6px);
+  }
+  .actions button:disabled { color: rgba(238,240,230,.5); border-color: rgba(255,255,255,.12); cursor: default; font-weight: 600; }
+  .actions kbd {
+    font-family: inherit; font-size: 11px; margin-left: 6px; padding: 1px 6px; border-radius: 5px;
+    background: rgba(255,255,255,.12); color: rgba(238,240,230,.75);
+  }
+  @media (pointer: coarse) { .actions kbd { display: none; } }
+
+  .info-toast {
+    position: fixed; left: 50%; top: max(64px, calc(env(safe-area-inset-top) + 52px));
+    transform: translateX(-50%) translateY(-4px); z-index: 7; pointer-events: none;
+    font-size: 13px; font-weight: 600; color: #eef0e6; white-space: nowrap;
+    background: rgba(12,16,10,.7); border: 1px solid rgba(255,255,255,.14);
+    padding: 7px 14px; border-radius: 999px; backdrop-filter: blur(6px);
+    opacity: 0; transition: opacity .35s ease, transform .35s ease;
+  }
+  .info-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  .pack-card { width: 100%; max-width: 460px; max-height: 88vh; overflow-y: auto; }
+  .pack-card h2 { margin: 0 0 6px; font-size: 22px; text-align: center; }
+  .pack-card .pack-sub { margin: 0 0 16px; font-size: 13.5px; text-align: center; color: rgba(238,240,230,.7); line-height: 1.45; }
+  .gear-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+  .gear-card {
+    text-align: left; cursor: pointer; color: #eef0e6;
+    background: rgba(255,255,255,.05); border: 1.5px solid rgba(255,255,255,.12);
+    border-radius: 14px; padding: 12px; transition: border-color .15s, background .15s, opacity .15s;
+  }
+  .gear-card .g-emoji { font-size: 26px; line-height: 1; }
+  .gear-card .g-name { font-size: 14.5px; font-weight: 700; margin: 6px 0 3px; }
+  .gear-card .g-desc { font-size: 12px; line-height: 1.35; color: rgba(238,240,230,.62); }
+  .gear-card.selected { border-color: #d8b06a; background: rgba(216,176,106,.16); }
+  .gear-card.locked { opacity: .45; }
+  #packDone {
+    width: 100%; padding: 13px; border-radius: 999px; font-size: 15px; font-weight: 800; cursor: pointer;
+    background: #d8b06a; color: #241a05; border: none;
+  }
+  #packDone:disabled { background: rgba(255,255,255,.1); color: rgba(238,240,230,.5); cursor: default; }
+
+  .bag-list { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+  .bag-slot {
+    aspect-ratio: 1; display: flex; align-items: center; justify-content: center; font-size: 26px;
+    background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); border-radius: 12px; cursor: pointer; color: inherit;
+  }
+  .bag-slot.empty { cursor: default; opacity: .35; }
+  .bag-slot.active { border-color: #d8b06a; background: rgba(216,176,106,.14); }
+  .bag-detail { min-height: 44px; font-size: 13.5px; line-height: 1.45; color: #e8e4d2; margin-bottom: 8px; }
+  .bag-detail b { display: block; font-size: 14.5px; margin-bottom: 2px; }
+  .bag-arms { font-size: 13px; color: rgba(238,240,230,.65); margin-bottom: 4px; }
+  #bagClose {
+    margin-top: 6px; width: 100%; padding: 10px; border-radius: 12px; font-size: 14px; font-weight: 700;
+    border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: #eef0e6; cursor: pointer;
+  }
+
   #endingContinue { background: rgba(255,255,255,.08); color: #eef0e6; }
   #endingRestart { background: #d8b06a; color: #241a05; border-color: transparent; }
 </style>
@@ -108,6 +173,8 @@
     <div class="hud-left">
       <a href="/">← Spel</a>
       <button class="pill-btn" id="journalToggle">📖 <span id="fragmentCount">0/0</span></button>
+      <button class="pill-btn" id="bagToggle">🎒 <span id="bagCount">0/0</span></button>
+      <span class="pill-btn arms-pill" id="armsPill">🪵 <span id="armsCount">0/0</span></span>
     </div>
     <div class="hud-right">
       <h1>Trapped in the Forest!</h1>
@@ -115,8 +182,30 @@
   </div>
 
   <div class="discovery-toast" id="discoveryToast"></div>
-  <div class="hint" id="hint">Vänster: dra för att gå · Höger: dra för att titta (eller WASD + musdrag)</div>
+  <div class="hint" id="hint">Vänster: dra för att gå · Höger: dra för att titta (eller WASD + musdrag, E/F för att göra saker)</div>
   <div class="fps" id="fps"></div>
+  <div class="actions" id="actions"></div>
+  <div class="info-toast" id="infoToast"></div>
+
+  <div class="overlay hidden" id="packOverlay">
+    <div class="journal-card pack-card">
+      <h2>Packa ryggsäcken</h2>
+      <p class="pack-sub">Du ska ut i skogen och det finns bara plats för tre saker. Välj noga — resten blir kvar hemma.</p>
+      <div class="gear-grid" id="gearGrid"></div>
+      <button id="packDone" disabled>Välj 3 saker</button>
+    </div>
+  </div>
+
+  <div class="overlay hidden" id="bagOverlay">
+    <div class="journal-card">
+      <h2>Ryggsäck</h2>
+      <p class="journal-sub" id="bagSub"></p>
+      <div class="bag-list" id="bagList"></div>
+      <div class="bag-detail" id="bagDetail"></div>
+      <div class="bag-arms" id="bagArms"></div>
+      <button id="bagClose">Stäng</button>
+    </div>
+  </div>
 
   <div class="overlay hidden" id="journalOverlay">
     <div class="journal-card">
