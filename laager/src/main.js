@@ -73,6 +73,7 @@ const CHOPS_TO_FELL = 4;
 const WOOD_PER_TREE = 5;
 const RAIN_FIRE_BURN = 2.5;   // an unsheltered fire burns this much faster in full rain
 const BAG_EYE_OFFSET = -1.25; // lying down in the sleeping bag
+const SIT_EYE_OFFSET = -0.8;  // sitting: eyes at ~0.85 m, under even the low edge of the tarp
 
 // ---------- renderer / scene / camera ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
@@ -165,6 +166,7 @@ if (loadout && saved?.tarp && Number.isFinite(saved.tarp.x) && Number.isFinite(s
 // actually started — the packing screen always opens on a fresh day).
 if (loadout && Number.isFinite(saved?.dayElapsed)) atmosphere.setElapsed(saved.dayElapsed);
 let inBag = false;
+let sitting = false;
 let eyeOffset = 0;
 
 // The whole run's state goes through this one function — a separate
@@ -366,6 +368,12 @@ function collectActions(pos) {
     }
     return list;
   }
+  // Sitting is always possible with C, but the button only shows where it
+  // makes sense (under the tarp, by a fire) so it doesn't clutter the bar.
+  if (sitting) list.push({ key: "standup", hotkey: "C", label: "Res dig", run: standUp });
+  else if ((tarp && tarp.view.covers(pos.x, pos.z)) || nearestBurnableFire(pos, FIRE_REACH + 1)) {
+    list.push({ key: "sitdown", hotkey: "C", label: "Sätt dig", run: sitDown });
+  }
   const stick = nearestPickup(pos, sticks, takenSticks);
   if (stick) {
     list.push(inventory.armsFull
@@ -486,7 +494,7 @@ function pitchTarp() {
   inventory.removeItem("tarp");
   pitchTarpAt(pos.x, pos.z, rot);
   ambience.playRustle();
-  showInfo("⛺ Tarpen är uppe — här under är det torrt");
+  showInfo("⛺ Tarpen är uppe — sätt dig för att få plats under den");
   saveGame();
 }
 
@@ -499,8 +507,19 @@ function takeDownTarp() {
   saveGame();
 }
 
+function sitDown() {
+  sitting = true;
+  const p = playerCam.position;
+  if (tarp && tarp.view.covers(p.x, p.z)) showInfo("⛺ Du kryper in under tarpen");
+}
+
+function standUp() {
+  sitting = false;
+}
+
 function enterBag() {
   inBag = true;
+  sitting = false;
   ambience.playRustle();
   showInfo(tarp && tarp.view.covers(playerCam.position.x, playerCam.position.z)
     ? "🛌 Varmt och torrt under tarpen"
@@ -527,10 +546,11 @@ function chop(tree) {
 
 window.addEventListener("keydown", (e) => {
   if (!packOverlay.classList.contains("hidden") || e.repeat) return;
-  const hk = { KeyE: "E", KeyF: "F", KeyR: "R", KeyT: "T", KeyQ: "Q" }[e.code];
+  const hk = { KeyE: "E", KeyF: "F", KeyR: "R", KeyT: "T", KeyQ: "Q", KeyC: "C" }[e.code];
   if (!hk) return;
   const a = currentActions.find((x) => x.hotkey === hk && !x.disabled);
   if (a) a.run();
+  else if (hk === "C" && !inBag) sitDown();
 });
 
 endingContinueBtn.addEventListener("click", () => endingOverlay.classList.add("hidden"));
@@ -559,7 +579,7 @@ let saveTimer = 0;
 // cold warnings only fire on the way down (with a margin before they can
 // fire again) so they don't flicker at the threshold.
 let coldWarned = false, freezeWarned = false;
-function updateBodyHud(fireHeat, sheltered) {
+function updateBodyHud(fireHeat, sheltered, underTarp) {
   warmthFillEl.style.width = `${Math.round(body.warmth * 100)}%`;
   warmthFillEl.classList.toggle("cold", body.warmth < COLD_THRESHOLD);
   wetFillEl.style.width = `${Math.round(body.wetness * 100)}%`;
@@ -574,6 +594,8 @@ function updateBodyHud(fireHeat, sheltered) {
   if (inBag) status = "🛌 I sovsäcken";
   else if (fireHeat > 0.05) status = "🔥 Värms av elden";
   else if (sheltered) status = weather.intensity > 0.1 ? "⛺ Torrt under tarpen" : "⛺ Under tarpen";
+  else if (underTarp && weather.intensity > 0.1) status = "⛺ Sätt dig för att få plats under tarpen";
+  else if (sitting) status = "Sitter";
   else if (weather.intensity > 0.3) status = body.wetness > 0.8 ? "💧 Genomblöt" : "🌧️ Regn";
   if (statusChipEl.textContent !== status) statusChipEl.textContent = status;
 }
@@ -584,8 +606,10 @@ function tick() {
 
   const paused = !packOverlay.classList.contains("hidden");
   let input = paused ? { forward: 0, strafe: 0 } : controls.getMoveInput();
-  if (inBag && (input.forward || input.strafe)) leaveBag(); // walking off gets you out
-  if (inBag) input = { forward: 0, strafe: 0 };
+  // Walking off gets you out of the bag / up on your feet.
+  if (inBag && (input.forward || input.strafe)) leaveBag();
+  if (sitting && (input.forward || input.strafe)) standUp();
+  if (inBag || sitting) input = { forward: 0, strafe: 0 };
   const speed = walkSpeedFactor(body);
   input = { forward: input.forward * speed, strafe: input.strafe * speed };
   if (!hintHidden && (input.forward || input.strafe)) {
@@ -593,7 +617,7 @@ function tick() {
     hint.classList.add("hidden");
   }
 
-  eyeOffset += ((inBag ? BAG_EYE_OFFSET : 0) - eyeOffset) * Math.min(1, dt * 4);
+  eyeOffset += ((inBag ? BAG_EYE_OFFSET : sitting ? SIT_EYE_OFFSET : 0) - eyeOffset) * Math.min(1, dt * 4);
   playerCam.update(dt, input, treeObstacles, PLAY_BOUNDS, { eyeOffset, shiver: coldEffect(body) });
   const pos = playerCam.position;
 
@@ -615,7 +639,9 @@ function tick() {
   }
   atmosphere.setRain(weather.intensity);
   atmosphere.update(paused ? 0 : dt); // time stands still on the packing screen
-  const sheltered = !!tarp && tarp.view.covers(pos.x, pos.z);
+  // The tarp is pitched low — you only fit under it sitting or lying down.
+  const underTarp = !!tarp && tarp.view.covers(pos.x, pos.z);
+  const sheltered = underTarp && (sitting || inBag);
   rain.update(dt, weather.intensity, pos, terrainHeight(pos.x, pos.z));
   ambience.setRain(weather.intensity, sheltered);
 
@@ -639,7 +665,7 @@ function tick() {
 
   if (!paused && loadout) {
     updateBody(body, dt, { rain: weather.intensity, sheltered, fireHeat, inBag, duskT: atmosphere.duskT });
-    updateBodyHud(fireHeat, sheltered);
+    updateBodyHud(fireHeat, sheltered, underTarp);
   }
 
   currentActions = paused ? [] : collectActions(pos);
