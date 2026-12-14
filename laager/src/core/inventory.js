@@ -27,6 +27,13 @@ export function createInventory({ backpack = [], arms = 0 } = {}) {
       notify();
       return true;
     },
+    removeItem(id) {
+      const i = items.indexOf(id);
+      if (i < 0) return false;
+      items.splice(i, 1);
+      notify();
+      return true;
+    },
     // Adds up to `n` pieces of wood; returns how many actually fit.
     addWood(n = 1) {
       const added = Math.max(0, Math.min(n, ARMS_CAPACITY - wood));

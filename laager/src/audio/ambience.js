@@ -109,11 +109,37 @@ export function createAmbience() {
     }, 40 + Math.random() * 220);
   }
 
+  // Rain: a looping band of high noise whose volume follows the weather.
+  let rainGain = null;
+  function startRain() {
+    const src = ctx.createBufferSource();
+    src.buffer = buildNoiseBuffer(3);
+    src.loop = true;
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 900;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 6000;
+    rainGain = ctx.createGain();
+    rainGain.gain.value = 0;
+    src.connect(hp).connect(lp).connect(rainGain).connect(ctx.destination);
+    src.start();
+  }
+
   return {
     start() {
       const first = !started;
       start();
-      if (first) scheduleCrackle();
+      if (first) { scheduleCrackle(); startRain(); }
+    },
+    // `sheltered` muffles it a little — you hear it drumming on the tarp.
+    setRain(v, sheltered = false) {
+      if (rainGain) rainGain.gain.setTargetAtTime(v * (sheltered ? 0.07 : 0.11), ctx.currentTime, 0.3);
+    },
+    playRustle() {
+      burst({ type: "lowpass", freq: 1200, gain: 0.1, dur: 0.5 });
+      burst({ freq: 2600, q: 0.8, gain: 0.05, dur: 0.35, delay: 0.15 });
     },
     playPickup() {
       burst({ type: "lowpass", freq: 700, gain: 0.12, dur: 0.18 });

@@ -69,6 +69,8 @@ export function createAtmosphere(scene, palette) {
   const TORCH_MAX = 1800;
   let elapsed = 0;
   let duskT = 0;
+  let rain = 0; // 0..1, set from main.js — thickens and greys the fog
+  const rainFog = new THREE.Color(0x4a5250);
 
   return {
     playerLight,
@@ -81,18 +83,20 @@ export function createAtmosphere(scene, palette) {
       const { a, b, mixT } = sampleStops(STOPS, duskT);
 
       fogColor.copy(a.fog).lerp(b.fog, mixT);
+      fogColor.lerp(rainFog, rain * 0.35 * (1 - duskT * 0.8));
       scene.fog.color.copy(fogColor);
-      scene.fog.density = THREE.MathUtils.lerp(a.density, b.density, mixT);
+      scene.fog.density = THREE.MathUtils.lerp(a.density, b.density, mixT) * (1 + rain * 0.45);
 
-      skyColor.copy(a.sky).lerp(b.sky, mixT);
+      skyColor.copy(a.sky).lerp(b.sky, mixT).lerp(fogColor, rain * 0.5);
       scene.background.copy(skyColor);
 
-      hemi.intensity = THREE.MathUtils.lerp(a.hemi, b.hemi, mixT);
-      sun.intensity = THREE.MathUtils.lerp(a.sun, b.sun, mixT);
+      hemi.intensity = THREE.MathUtils.lerp(a.hemi, b.hemi, mixT) * (1 - rain * 0.25);
+      sun.intensity = THREE.MathUtils.lerp(a.sun, b.sun, mixT) * (1 - rain * 0.6);
 
       const torch = THREE.MathUtils.lerp(a.torch, b.torch, mixT);
       playerLight.intensity = torch * TORCH_MAX;
     },
+    setRain(v) { rain = v; },
     // A wordless "you're getting somewhere" cue instead of a HUD marker or
     // compass — `closeness` is 0..1, 1 meaning right on top of the exit.
     setExitCloseness(closeness) {

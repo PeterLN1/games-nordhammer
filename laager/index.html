@@ -97,6 +97,29 @@
     font-size: 13px; font-weight: 700; padding: 10px 18px; border-radius: 999px; cursor: pointer;
     border: 1px solid rgba(255,255,255,.14);
   }
+  .meters {
+    display: flex; flex-direction: column; gap: 5px; pointer-events: none;
+    background: rgba(12,16,10,.55); border: 1px solid rgba(255,255,255,.14);
+    padding: 7px 11px; border-radius: 14px; backdrop-filter: blur(6px);
+  }
+  .meter { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+  .meter .bar { width: 74px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.12); overflow: hidden; }
+  .meter .fill { height: 100%; width: 100%; border-radius: 3px; transition: width .4s linear, background .6s; }
+  #warmthFill { background: #e0904a; }
+  #warmthFill.cold { background: #8fb8d8; }
+  #wetFill { background: #6f9ccc; }
+  .status-chip {
+    font-size: 12px; font-weight: 600; color: #eef0e6; pointer-events: none;
+    background: rgba(12,16,10,.55); border: 1px solid rgba(255,255,255,.14);
+    padding: 5px 11px; border-radius: 999px; backdrop-filter: blur(6px);
+  }
+  .status-chip:empty { display: none; }
+  .frost {
+    position: fixed; inset: 0; z-index: 4; pointer-events: none; opacity: 0;
+    background: radial-gradient(ellipse at center, rgba(200,225,245,0) 45%, rgba(200,225,245,.55) 85%, rgba(235,245,255,.85) 100%);
+    transition: opacity .8s linear;
+  }
+
   .arms-pill { pointer-events: none !important; }
   .arms-pill.empty { opacity: .55; }
 
@@ -105,6 +128,7 @@
     transform: translateX(-50%); z-index: 6;
     display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; width: 94vw; max-width: 520px;
   }
+  .actions.above-hint { bottom: max(64px, calc(env(safe-area-inset-bottom) + 42px)); }
   .actions button {
     font-size: 14px; font-weight: 700; color: #f4ecd6; cursor: pointer;
     background: rgba(20,24,16,.78); border: 1px solid rgba(216,176,106,.55);
@@ -178,11 +202,17 @@
     </div>
     <div class="hud-right">
       <h1>Trapped in the Forest!</h1>
+      <div class="meters">
+        <div class="meter" title="Värme">🌡️<div class="bar"><div class="fill" id="warmthFill"></div></div></div>
+        <div class="meter" title="Väta">💧<div class="bar"><div class="fill" id="wetFill"></div></div></div>
+      </div>
+      <div class="status-chip" id="statusChip"></div>
     </div>
   </div>
 
+  <div class="frost" id="frost"></div>
   <div class="discovery-toast" id="discoveryToast"></div>
-  <div class="hint" id="hint">Vänster: dra för att gå · Höger: dra för att titta (eller WASD + musdrag, E/F för att göra saker)</div>
+  <div class="hint" id="hint">Vänster: dra för att gå · Höger: dra för att titta · Dator: WASD + mus</div>
   <div class="fps" id="fps"></div>
   <div class="actions" id="actions"></div>
   <div class="info-toast" id="infoToast"></div>

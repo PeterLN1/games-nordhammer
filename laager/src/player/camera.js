@@ -24,7 +24,9 @@ export function createPlayerCamera(camera, spawn = { x: 0, z: 0 }) {
   }
 
   // input: {forward, strafe}, each in [-1, 1], relative to facing direction
-  function update(dt, input, obstacles, bounds) {
+  // pose: { eyeOffset (m, negative = lower, e.g. lying in a sleeping
+  // bag), shiver (0..1, a cold tremble) }
+  function update(dt, input, obstacles, bounds, pose = {}) {
     const mag = Math.hypot(input.forward, input.strafe);
     const scale = mag > 1 ? 1 / mag : 1;
     const forward = input.forward * scale;
@@ -47,8 +49,11 @@ export function createPlayerCamera(camera, spawn = { x: 0, z: 0 }) {
     x = nx; z = nz;
 
     const bob = mag > 0.05 ? Math.sin(distanceWalked * 5.2) * 0.035 : 0;
-    camera.position.set(x, terrainHeight(x, z) + EYE_HEIGHT + bob, z);
-    camera.rotation.y = yaw;
+    const shiver = pose.shiver ?? 0;
+    const jx = shiver ? (Math.random() - 0.5) * 0.012 * shiver : 0;
+    const jy = shiver ? (Math.random() - 0.5) * 0.012 * shiver : 0;
+    camera.position.set(x + jx, terrainHeight(x, z) + EYE_HEIGHT + (pose.eyeOffset ?? 0) + bob + jy, z);
+    camera.rotation.y = yaw + (shiver ? (Math.random() - 0.5) * 0.004 * shiver : 0);
     camera.rotation.x = pitch;
   }
 

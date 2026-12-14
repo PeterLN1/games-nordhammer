@@ -14,10 +14,14 @@ import { createControls } from "./player/controls.js";
 import { createAmbience } from "./audio/ambience.js";
 import { GEAR, LOADOUT_SIZE, gearById, isValidLoadout } from "./core/gear.js";
 import { createInventory, BACKPACK_CAPACITY, ARMS_CAPACITY, WOOD_PER_FIRE } from "./core/inventory.js";
-import { lightFire, feedFire, burnFire, isBurning, MAX_FUEL, FUEL_PER_WOOD } from "./core/fire.js";
+import { lightFire, feedFire, burnFire, isBurning, fireStrength, MAX_FUEL, FUEL_PER_WOOD } from "./core/fire.js";
 import { FINDABLES, scatterSticks, nearestPickup } from "./world/pickups.js";
 import { buildStickVisuals, buildFindableVisuals, buildArmsView } from "./world/pickupVisuals.js";
 import { buildCampfire } from "./world/campfire.js";
+import { createWeather } from "./core/weather.js";
+import { createBody, updateBody, coldEffect, walkSpeedFactor, FIRE_WARM_RADIUS, COLD_THRESHOLD, FREEZING_THRESHOLD } from "./core/body.js";
+import { buildRain } from "./world/rain.js";
+import { buildTarp } from "./world/tarp.js";
 
 /* ---------------------------------------------------------------------
    Trapped in the Forest! — förstapersons atmosfärisk walking sim.
@@ -57,12 +61,18 @@ const gearGridEl = document.getElementById("gearGrid");
 const packDoneBtn = document.getElementById("packDone");
 const actionsEl = document.getElementById("actions");
 const infoToastEl = document.getElementById("infoToast");
+const warmthFillEl = document.getElementById("warmthFill");
+const wetFillEl = document.getElementById("wetFill");
+const statusChipEl = document.getElementById("statusChip");
+const frostEl = document.getElementById("frost");
 
 const FIRE_REACH = 2.4;       // how close you need to be to feed a fire
 const FIRE_MIN_SPACING = 3;   // no new fire right next to an existing one
 const CHOP_REACH = 1.15;      // distance from trunk edge to swing an axe
 const CHOPS_TO_FELL = 4;
 const WOOD_PER_TREE = 5;
+const RAIN_FIRE_BURN = 2.5;   // an unsheltered fire burns this much faster in full rain
+const BAG_EYE_OFFSET = -1.25; // lying down in the sleeping bag
 
 // ---------- renderer / scene / camera ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
@@ -140,6 +150,20 @@ for (const f of saved?.fires ?? []) {
   if (Number.isFinite(f?.x) && Number.isFinite(f?.z)) addCampfire({ x: f.x, z: f.z, fuel: Math.max(0, Math.min(MAX_FUEL, +f.fuel || 0)) });
 }
 
+// ---------- weather, body, tarp ----------
+const weather = createWeather(saved?.weather);
+const body = createBody(saved?.body);
+const rain = buildRain(scene);
+let tarp = null; // { x, z, rot, view }
+function pitchTarpAt(x, z, rot) {
+  tarp = { x, z, rot, view: buildTarp(scene, { x, z, rot }) };
+}
+if (loadout && saved?.tarp && Number.isFinite(saved.tarp.x) && Number.isFinite(saved.tarp.z)) {
+  pitchTarpAt(saved.tarp.x, saved.tarp.z, +saved.tarp.rot || 0);
+}
+let inBag = false;
+let eyeOffset = 0;
+
 // The whole run's state goes through this one function — a separate
 // ad-hoc writeSave somewhere else would silently drop whatever it didn't
 // know about on the next autosave. endingShown is declared further down
@@ -154,6 +178,9 @@ function saveGame() {
     takenSticks: [...takenSticks],
     takenFinds: [...takenFinds],
     felledTrees: [...felledTrees],
+    weather: weather.toSave(),
+    body: { warmth: +body.warmth.toFixed(3), wetness: +body.wetness.toFixed(3) },
+    tarp: tarp ? { x: +tarp.x.toFixed(2), z: +tarp.z.toFixed(2), rot: +tarp.rot.toFixed(3) } : null,
     fires: campfires.map((c) => ({ x: +c.fire.x.toFixed(2), z: +c.fire.z.toFixed(2), fuel: Math.round(c.fire.fuel) })),
   });
 }
@@ -327,6 +354,14 @@ function nearestTree(pos) {
 
 function collectActions(pos) {
   const list = [];
+  if (inBag) {
+    list.push({ key: "bagout", hotkey: "Q", label: "Kliv ur sovsäcken", run: leaveBag });
+    const fireNear = nearestBurnableFire(pos, FIRE_REACH);
+    if (fireNear && inventory.wood > 0 && isBurning(fireNear.fire) && fireNear.fire.fuel <= MAX_FUEL - FUEL_PER_WOOD) {
+      list.push({ key: "feed", hotkey: "F", label: "Lägg på ved", run: () => feed(fireNear) });
+    }
+    return list;
+  }
   const stick = nearestPickup(pos, sticks, takenSticks);
   if (stick) {
     list.push(inventory.armsFull
@@ -350,6 +385,21 @@ function collectActions(pos) {
     list.push(check.ok
       ? { key: "fire", hotkey: "F", label: "🔥 Gör eld", run: makeFire }
       : { key: "nofire:" + check.reason, label: `Gör eld — ${check.reason.toLowerCase()}`, disabled: true });
+  }
+  if (tarp && Math.hypot(pos.x - tarp.x, pos.z - tarp.z) < 2.2) {
+    list.push(inventory.backpackFull
+      ? { key: "tarpfull", label: "Ingen plats för tarpen i ryggsäcken", disabled: true }
+      : { key: "tarpdown", hotkey: "T", label: "Ta ner tarpen", run: takeDownTarp });
+  } else if (!tarp && inventory.has("tarp")) {
+    const crowded = treeObstacles.some((ob, i) => i < TREE_COUNT && !ob.disabled && Math.hypot(pos.x - ob.x, pos.z - ob.z) < 1.1);
+    list.push(crowded
+      ? { key: "tarpcrowded", label: "⛺ För tätt mellan träden för tarpen", disabled: true }
+      : { key: "tarpup", hotkey: "T", label: "⛺ Spänn upp tarpen", run: pitchTarp });
+  }
+  // Only offered once it matters (evening, or you're no longer warm) so it
+  // doesn't sit in the action bar all day.
+  if (inventory.has("sovsack") && (atmosphere.duskT > 0.3 || body.warmth < 0.95)) {
+    list.push({ key: "bagin", hotkey: "Q", label: "🛌 Krypa ner i sovsäcken", run: enterBag });
   }
   if (inventory.has("yxa")) {
     const tree = nearestTree(pos);
@@ -424,6 +474,40 @@ function feed(view) {
   saveGame();
 }
 
+function pitchTarp() {
+  const pos = playerCam.position;
+  camera.getWorldDirection(lookDir);
+  // You end up standing under the middle of it, the high side behind you.
+  const rot = Math.atan2(-lookDir.x, -lookDir.z) + Math.PI;
+  inventory.removeItem("tarp");
+  pitchTarpAt(pos.x, pos.z, rot);
+  ambience.playRustle();
+  showInfo("⛺ Tarpen är uppe — här under är det torrt");
+  saveGame();
+}
+
+function takeDownTarp() {
+  if (!tarp || !inventory.addItem("tarp")) return;
+  tarp.view.remove();
+  tarp = null;
+  ambience.playRustle();
+  showInfo("⛺ Tarpen är nedpackad");
+  saveGame();
+}
+
+function enterBag() {
+  inBag = true;
+  ambience.playRustle();
+  showInfo(tarp && tarp.view.covers(playerCam.position.x, playerCam.position.z)
+    ? "🛌 Varmt och torrt under tarpen"
+    : weather.raining ? "🛌 Regnet blöter ner sovsäcken…" : "🛌 Du kryper ner i sovsäcken");
+}
+
+function leaveBag() {
+  inBag = false;
+  ambience.playRustle();
+}
+
 function chop(tree) {
   const done = (chopProgress.get(tree) ?? 0) + 1;
   ambience.playChop();
@@ -439,7 +523,7 @@ function chop(tree) {
 
 window.addEventListener("keydown", (e) => {
   if (!packOverlay.classList.contains("hidden") || e.repeat) return;
-  const hk = { KeyE: "E", KeyF: "F", KeyR: "R" }[e.code];
+  const hk = { KeyE: "E", KeyF: "F", KeyR: "R", KeyT: "T", KeyQ: "Q" }[e.code];
   if (!hk) return;
   const a = currentActions.find((x) => x.hotkey === hk && !x.disabled);
   if (a) a.run();
@@ -467,18 +551,46 @@ const lookDir = new THREE.Vector3();
 let fpsAccum = 0, fpsFrames = 0, fpsTimer = 0;
 let saveTimer = 0;
 
+// Warmth/wetness meters, the frost vignette, and a one-line status. The
+// cold warnings only fire on the way down (with a margin before they can
+// fire again) so they don't flicker at the threshold.
+let coldWarned = false, freezeWarned = false;
+function updateBodyHud(fireHeat, sheltered) {
+  warmthFillEl.style.width = `${Math.round(body.warmth * 100)}%`;
+  warmthFillEl.classList.toggle("cold", body.warmth < COLD_THRESHOLD);
+  wetFillEl.style.width = `${Math.round(body.wetness * 100)}%`;
+  frostEl.style.opacity = coldEffect(body).toFixed(2);
+
+  if (!coldWarned && body.warmth < COLD_THRESHOLD) { coldWarned = true; showInfo("🥶 Du börjar frysa — en eld eller sovsäcken skulle hjälpa"); }
+  if (coldWarned && body.warmth > COLD_THRESHOLD + 0.15) coldWarned = false;
+  if (!freezeWarned && body.warmth < FREEZING_THRESHOLD) { freezeWarned = true; showInfo("🥶 Du skakar av köld och orkar knappt gå"); }
+  if (freezeWarned && body.warmth > FREEZING_THRESHOLD + 0.15) freezeWarned = false;
+
+  let status = "";
+  if (inBag) status = "🛌 I sovsäcken";
+  else if (fireHeat > 0.05) status = "🔥 Värms av elden";
+  else if (sheltered) status = weather.intensity > 0.1 ? "⛺ Torrt under tarpen" : "⛺ Under tarpen";
+  else if (weather.intensity > 0.3) status = body.wetness > 0.8 ? "💧 Genomblöt" : "🌧️ Regn";
+  if (statusChipEl.textContent !== status) statusChipEl.textContent = status;
+}
+
 function tick() {
   const dt = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
 
   const paused = !packOverlay.classList.contains("hidden");
-  const input = paused ? { forward: 0, strafe: 0 } : controls.getMoveInput();
+  let input = paused ? { forward: 0, strafe: 0 } : controls.getMoveInput();
+  if (inBag && (input.forward || input.strafe)) leaveBag(); // walking off gets you out
+  if (inBag) input = { forward: 0, strafe: 0 };
+  const speed = walkSpeedFactor(body);
+  input = { forward: input.forward * speed, strafe: input.strafe * speed };
   if (!hintHidden && (input.forward || input.strafe)) {
     hintHidden = true;
     hint.classList.add("hidden");
   }
 
-  playerCam.update(dt, input, treeObstacles, PLAY_BOUNDS);
+  eyeOffset += ((inBag ? BAG_EYE_OFFSET : 0) - eyeOffset) * Math.min(1, dt * 4);
+  playerCam.update(dt, input, treeObstacles, PLAY_BOUNDS, { eyeOffset, shiver: coldEffect(body) });
   const pos = playerCam.position;
 
   atmosphere.playerLight.position.set(camera.position.x, camera.position.y + 0.2, camera.position.z);
@@ -492,27 +604,43 @@ function tick() {
   const exitDist = distanceToExit(pos);
   const closeness = 1 - THREE.MathUtils.clamp(exitDist / EXIT_GLOW_START_DIST, 0, 1);
   atmosphere.setExitCloseness(closeness);
+  if (!paused) {
+    const event = weather.update(dt);
+    if (event === "start") showInfo("🌧️ Det börjar regna");
+    if (event === "stop") showInfo("Regnet avtar");
+  }
+  atmosphere.setRain(weather.intensity);
   atmosphere.update(dt);
+  const sheltered = !!tarp && tarp.view.covers(pos.x, pos.z);
+  rain.update(dt, weather.intensity, pos, terrainHeight(pos.x, pos.z));
+  ambience.setRain(weather.intensity, sheltered);
 
   updateWind(elapsed);
   fireflies.update(elapsed, atmosphere.duskT);
   landmarkVisuals.update(dt, elapsed);
   findableVisuals.update(dt);
 
-  let fireCloseness = 0;
+  let fireCloseness = 0, fireHeat = 0;
   for (const c of campfires) {
-    if (!paused) burnFire(c.fire, dt);
+    const fireCovered = !!tarp && tarp.view.covers(c.fire.x, c.fire.z);
+    if (!paused) burnFire(c.fire, dt * (fireCovered ? 1 : 1 + (RAIN_FIRE_BURN - 1) * weather.intensity));
     c.update(elapsed, atmosphere.duskT);
     if (isBurning(c.fire)) {
       const d = Math.hypot(pos.x - c.fire.x, pos.z - c.fire.z);
       fireCloseness = Math.max(fireCloseness, 1 - THREE.MathUtils.clamp(d / 12, 0, 1));
+      fireHeat = Math.max(fireHeat, fireStrength(c.fire) * (1 - THREE.MathUtils.clamp(d / FIRE_WARM_RADIUS, 0, 1)));
     }
   }
   ambience.setFireCloseness(fireCloseness);
 
+  if (!paused && loadout) {
+    updateBody(body, dt, { rain: weather.intensity, sheltered, fireHeat, inBag, duskT: atmosphere.duskT });
+    updateBodyHud(fireHeat, sheltered);
+  }
+
   currentActions = paused ? [] : collectActions(pos);
   renderActions(currentActions);
-  if (!hintHidden && currentActions.length) { hintHidden = true; hint.classList.add("hidden"); }
+  actionsEl.classList.toggle("above-hint", !hintHidden);
   ambience.onDistanceWalked(playerCam.distanceWalked);
 
   const newlyFound = checkDiscoveries(pos, journal.discovered);
