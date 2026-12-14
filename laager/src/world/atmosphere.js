@@ -77,6 +77,14 @@ export function createAtmosphere(scene, palette) {
     playerLightTarget,
     exitGlow,
     get duskT() { return duskT; },
+    // How far into the day→night drift this run is, in seconds — saved
+    // with the game so a reload continues at the same time of day instead
+    // of jumping back to midday.
+    get elapsed() { return elapsed; },
+    setElapsed(seconds) {
+      elapsed = Math.max(0, Math.min(DAY_TO_NIGHT_SECONDS, seconds));
+      duskT = elapsed / DAY_TO_NIGHT_SECONDS;
+    },
     update(dt) {
       elapsed += dt;
       duskT = Math.min(elapsed / DAY_TO_NIGHT_SECONDS, 1);

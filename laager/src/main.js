@@ -161,6 +161,9 @@ function pitchTarpAt(x, z, rot) {
 if (loadout && saved?.tarp && Number.isFinite(saved.tarp.x) && Number.isFinite(saved.tarp.z)) {
   pitchTarpAt(saved.tarp.x, saved.tarp.z, +saved.tarp.rot || 0);
 }
+// Time of day carries over between visits (only for a run that has
+// actually started — the packing screen always opens on a fresh day).
+if (loadout && Number.isFinite(saved?.dayElapsed)) atmosphere.setElapsed(saved.dayElapsed);
 let inBag = false;
 let eyeOffset = 0;
 
@@ -178,6 +181,7 @@ function saveGame() {
     takenSticks: [...takenSticks],
     takenFinds: [...takenFinds],
     felledTrees: [...felledTrees],
+    dayElapsed: Math.round(atmosphere.elapsed),
     weather: weather.toSave(),
     body: { warmth: +body.warmth.toFixed(3), wetness: +body.wetness.toFixed(3) },
     tarp: tarp ? { x: +tarp.x.toFixed(2), z: +tarp.z.toFixed(2), rot: +tarp.rot.toFixed(3) } : null,
@@ -610,7 +614,7 @@ function tick() {
     if (event === "stop") showInfo("Regnet avtar");
   }
   atmosphere.setRain(weather.intensity);
-  atmosphere.update(dt);
+  atmosphere.update(paused ? 0 : dt); // time stands still on the packing screen
   const sheltered = !!tarp && tarp.view.covers(pos.x, pos.z);
   rain.update(dt, weather.intensity, pos, terrainHeight(pos.x, pos.z));
   ambience.setRain(weather.intensity, sheltered);
