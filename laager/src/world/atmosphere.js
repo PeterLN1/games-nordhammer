@@ -40,13 +40,19 @@ export function createAtmosphere(scene, palette) {
   sun.position.set(-10, 16, -6);
   scene.add(sun);
 
+  // Low decay on purpose: with a physically steep falloff (decay ≥ 1) the
+  // light has to be so strong to reach a few metres into the fog that
+  // anything close (the ground at your feet, a tree, the tarp) burns out
+  // to flat white. A flatter falloff lights near and far more evenly.
+  const TORCH_DECAY = 0.6;
+
   // The player's own light — a soft flashlight cone rather than a bare
   // bulb, so it reads as "your presence" pushing back the dark instead of
   // a horror-game beam. Barely matters at midday (see `torch` above),
   // becomes the main thing keeping the fog at bay once it's properly
   // dark. Position/target are updated every frame in main.js to follow
   // the camera and where it's looking.
-  const playerLight = new THREE.SpotLight(palette.playerLight, 0, 12, Math.PI * 0.3, 0.65, 1.2);
+  const playerLight = new THREE.SpotLight(palette.playerLight, 0, 16, Math.PI * 0.3, 0.65, TORCH_DECAY);
   scene.add(playerLight);
   const playerLightTarget = new THREE.Object3D();
   scene.add(playerLightTarget);
@@ -60,13 +66,12 @@ export function createAtmosphere(scene, palette) {
   const fogColor = new THREE.Color();
   const skyColor = new THREE.Color();
   // SpotLight intensity is in physically-correct candela units in this
-  // Three.js version — nothing like the old "0.5-3 range" that worked for
-  // hemisphere/directional lights. Tuned empirically in the browser: below
-  // ~500 the beam is essentially invisible against the fog, ~1800 reads as
-  // a proper handheld light at night. `torch` is 0 through day/golden
-  // (ambient light already does the job, the torch would just wash it
-  // out), so no separate minimum is needed.
-  const TORCH_MAX = 1800;
+  // Three.js version, and depends heavily on TORCH_DECAY above. Tuned in
+  // the browser at full night: with decay 0.6, ~70 lights trees 5–8 m away
+  // while things right in front of you keep their colour (the earlier
+  // 1800 at decay 1.2 turned everything within a couple of metres white).
+  // `torch` is 0 through day/golden hour, so no separate minimum is needed.
+  const TORCH_MAX = 70;
   let elapsed = 0;
   let duskT = 0;
   let rain = 0; // 0..1, set from main.js — thickens and greys the fog
